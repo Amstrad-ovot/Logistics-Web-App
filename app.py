@@ -193,10 +193,12 @@ elif page == "dashboard":
         selected_db = sales_db.strip()
         doc_id_col = "tax_invoice_no"
         dash_mode = "sales"
+        invoice_date_col = "invoice_doc_date"
     else:
         selected_db = purchase_db.strip()
         doc_id_col = "grn_no"  # Purchase/Inward identifier column
         dash_mode = "purchase"
+        invoice_date_col = "grn_document_date"
 
 
     # Clear prior missing data report if user switches dashboard views
@@ -257,6 +259,7 @@ elif page == "dashboard":
                     from_date=from_date,
                     to_date=to_date,
                     filter_locations=query_locations,
+                    invoice_dt_col = invoice_date_col,
                     target_sheet_name=selected_db,
                 )
                 st.session_state["missing_report_df"] = missing_df
