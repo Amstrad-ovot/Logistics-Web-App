@@ -703,11 +703,11 @@ def upload_inward_data_excel(
     print(f"Upload Error: {e}")
     return False
 
-
 def missing_updates(
     from_date=None,
     to_date=None,
     filter_locations=None,
+    invoice_dt_col : str = "invoice_date_col",
     target_sheet_name: str = "TargetSheet",
 ):
 
@@ -738,19 +738,26 @@ def missing_updates(
         df["created_date"], errors="coerce"
     ).dt.date
 
+    # Parse invoice_doc_date in dd/mm/YYYY format
+    df["invoice_date_parsed"] = pd.to_datetime(
+        df[invoice_dt_col].astype(str).str.strip(),
+        format="%d/%m/%Y",
+        errors="coerce"
+    ).dt.date
+
     parsed_from = pd.to_datetime(from_date).date() if from_date else None
     parsed_to = pd.to_datetime(to_date).date() if to_date else None
 
     # 3. Apply Optional Date Range Filter
     if parsed_from and parsed_to:
       df = df[
-          (df["created_date_parsed"] >= parsed_from)
-          & (df["created_date_parsed"] <= parsed_to)
+          (df["invoice_date_parsed"] >= parsed_from)
+          & (df["invoice_date_parsed"] <= parsed_to)
       ]
     elif parsed_from:
-      df = df[df["created_date_parsed"] >= parsed_from]
+      df = df[df["invoice_date_parsed"] >= parsed_from]
     elif parsed_to:
-      df = df[df["created_date_parsed"] <= parsed_to]
+      df = df[df["invoice_date_parsed"] <= parsed_to]
 
     # 4. Apply Optional Location Filter (Multiple locations support)
     if filter_locations:
@@ -841,3 +848,141 @@ def missing_updates(
     print(f"Error in missing_updates function: {e}")
     show_popup(f"Error in missing_updates function: {e}", type="error")
     return pd.DataFrame()
+
+# def missing_updates(
+#     from_date=None,
+#     to_date=None,
+#     filter_locations=None,
+#     target_sheet_name: str = "TargetSheet",
+# ):
+
+#   try:
+#     # 1. Fetch data from Google Sheet
+#     spreadsheet = connect_gsheet()
+#     worksheet = spreadsheet.worksheet(target_sheet_name)
+#     records = gsheet_call(lambda: worksheet.get_all_records())
+
+#     if not records:
+#       show_popup("No records found in the sheet.", type="warning")
+#       return pd.DataFrame()
+
+#     df = pd.DataFrame(records)
+
+#     # Standardize column names
+#     df.columns = [str(col).strip().lower() for col in df.columns]
+
+#     # Ensure required columns exist
+#     required_cols = ["created_date", "location_name"]
+#     for col in required_cols:
+#       if col not in df.columns:
+#         show_popup(f"Missing required column: '{col}'", type="error")
+#         return pd.DataFrame()
+
+#     # 2. Parse dates safely
+#     df["created_date_parsed"] = pd.to_datetime(
+#         df["created_date"], errors="coerce"
+#     ).dt.date
+
+#     parsed_from = pd.to_datetime(from_date).date() if from_date else None
+#     parsed_to = pd.to_datetime(to_date).date() if to_date else None
+
+#     # 3. Apply Optional Date Range Filter
+#     if parsed_from and parsed_to:
+#       df = df[
+#           (df["created_date_parsed"] >= parsed_from)
+#           & (df["created_date_parsed"] <= parsed_to)
+#       ]
+#     elif parsed_from:
+#       df = df[df["created_date_parsed"] >= parsed_from]
+#     elif parsed_to:
+#       df = df[df["created_date_parsed"] <= parsed_to]
+
+#     # 4. Apply Optional Location Filter (Multiple locations support)
+#     if filter_locations:
+#       if isinstance(filter_locations, str):
+#         filter_locations = [filter_locations]
+
+#       clean_locations = [
+#           str(loc).strip().lower()
+#           for loc in filter_locations
+#           if str(loc).strip()
+#       ]
+#       if clean_locations:
+#         df = df[
+#             df["location_name"]
+#             .astype(str)
+#             .str.strip()
+#             .str.lower()
+#             .isin(clean_locations)
+#         ]
+
+#     # 5. Filter for records created at least 3 days prior to today
+#     cutoff_date = date.today() - timedelta(days=4)
+#     df = df[df["created_date_parsed"] <= cutoff_date]
+
+#     # 6. Editable columns list (Fixed missing comma after "bill_receiving_status")
+#     editable_columns = [
+#         "provisional_freight_amount",
+#         "lr_charges",
+#         "loading_charges",
+#         "unloading_charges",
+#         "detension_charges",
+#         "point_charges",
+#         "po_no",
+#         "bill_no",
+#         "bill_date",
+#         "bill_receiving_status",
+#         "remark",
+#     ]
+
+#     # Check which editable columns exist in the DataFrame
+#     existing_editable_cols = [c for c in editable_columns if c in df.columns]
+
+#     if not existing_editable_cols:
+#       show_popup(
+#           "No editable columns found in dataset to evaluate missing updates.",
+#           type="warning",
+#       )
+#       return pd.DataFrame()
+
+#     # 7. Create a boolean mask where ALL editable columns must be empty or 0
+#     # Start with True for all rows
+#     missing_mask = pd.Series(True, index=df.index)
+
+#     for col in existing_editable_cols:
+#       # Convert series to clean strings for standard comparison
+#       str_val = df[col].astype(str).str.strip().str.lower()
+
+#       # Column is considered empty if it is NaN, empty string, 'none', 'nan', '0', or '0.0'
+#       col_empty_or_zero = (
+#           df[col].isna()
+#           | (str_val == "")
+#           | (str_val == "none")
+#           | (str_val == "nan")
+#           | (str_val == "0")
+#           | (str_val == "0.0")
+#           | (df[col] == 0)
+#       )
+
+#       # Accumulate using AND logic (&): every editable field must be empty or 0
+#       missing_mask = missing_mask & col_empty_or_zero
+
+#     # Filter dataset for records where ALL editable fields are missing/unupdated
+#     missing_updates_df = df[missing_mask].copy()
+
+#     # Cleanup temporary helper column
+#     missing_updates_df.drop(
+#         columns=["created_date_parsed"], inplace=True, errors="ignore"
+#     )
+
+#     if missing_updates_df.empty:
+#       show_popup(
+#           "No missing updates found matching your criteria.", type="info"
+#       )
+
+#     return missing_updates_df
+
+#   except Exception as e:
+#     print(f"Error in missing_updates function: {e}")
+#     show_popup(f"Error in missing_updates function: {e}", type="error")
+#     return pd.DataFrame()
