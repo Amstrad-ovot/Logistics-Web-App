@@ -1,6 +1,9 @@
 import streamlit as st
 from main import connect_gsheet, gsheet_call, show_popup
 
+# Users sheet name comes from .streamlit/secrets.toml
+users_db = str(st.secrets["connections"]["gsheets"]["users_sheet"]).strip()
+
 
 # ──────────────────────────────────────────────
 # Data layer
@@ -10,7 +13,7 @@ from main import connect_gsheet, gsheet_call, show_popup
 def fetch_users():
     """Fetch Users once per 10 minutes and retry temporary Google API failures."""
     spreadsheet = connect_gsheet()
-    users_ws = gsheet_call(lambda: spreadsheet.worksheet("Users"))
+    users_ws = gsheet_call(lambda: spreadsheet.worksheet(users_db))
     return gsheet_call(lambda: users_ws.get_all_records())
 
 
