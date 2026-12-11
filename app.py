@@ -15,7 +15,6 @@ from main import (
     upload_inward_data_excel,
     refresh_budgeted_freight,
     get_freight_sheet_for_target,
-    # Sheet names loaded from .streamlit/secrets.toml (see main.py)
     sales_db,
     custom_db,
     purchase_db,
