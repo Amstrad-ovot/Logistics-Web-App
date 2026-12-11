@@ -56,10 +56,10 @@ def get_available_locations(sheet_name, user_role="", raw_user_locations=None):
     try:
         spreadsheet = connect_gsheet()
         worksheet = gsheet_call(lambda: spreadsheet.worksheet(sheet_name))
-        
+
         # Optimize by fetching header first to find location column index
         headers = [str(h).strip().lower() for h in gsheet_call(lambda: worksheet.row_values(1))]
-        
+
         if "location_name" in headers:
             col_idx = headers.index("location_name") + 1
             raw_locations = gsheet_call(lambda: worksheet.col_values(col_idx))[1:]  # Exclude header
@@ -92,6 +92,24 @@ def get_available_locations(sheet_name, user_role="", raw_user_locations=None):
             return []
     except Exception as e:
         print(f"Error fetching locations for sheet '{sheet_name}': {e}")
+    return []
+
+
+# Helper: Fetch unique values of the "category" column for a specific sheet
+@st.cache_data(ttl=300, show_spinner=False)
+def get_available_categories(sheet_name):
+    try:
+        spreadsheet = connect_gsheet()
+        worksheet = gsheet_call(lambda: spreadsheet.worksheet(sheet_name))
+
+        headers = [str(h).strip().lower() for h in gsheet_call(lambda: worksheet.row_values(1))]
+
+        if "category" in headers:
+            col_idx = headers.index("category") + 1
+            raw_values = gsheet_call(lambda: worksheet.col_values(col_idx))[1:]  # Exclude header
+            return sorted(set(str(v).strip() for v in raw_values if str(v).strip()))
+    except Exception as e:
+        print(f"Error fetching categories for sheet '{sheet_name}': {e}")
     return []
 
 
@@ -338,7 +356,7 @@ elif page == "dashboard":
         st.caption("Find records created at least 3 days ago where editable fields remain unupdated.")
 
         # Input Columns
-        d1, d2, d3, d4 = st.columns([1.5, 1.5, 3, 2])
+        d1, d2, d3, d4, d5 = st.columns([1.3, 1.3, 2.5, 2.5, 1.6])
 
         with d1:
             from_date = st.date_input("From Date", value=None, key=f"missing_from_date_{dash_mode}")
@@ -371,7 +389,19 @@ elif page == "dashboard":
                     key=f"missing_locs_select_{dash_mode}",
                 )
 
+        # Category filter (options come from the sheet's "category" column)
+        available_categories = get_available_categories(selected_db)
+
         with d4:
+            filter_categories = st.multiselect(
+                "Select Category",
+                options=available_categories,
+                default=[],
+                placeholder="All Categories",
+                key=f"missing_category_select_{dash_mode}",
+            )
+
+        with d5:
             st.write(" ")
             st.write(" ")
             run_extract = st.button("🔍 Extract Missing Data", type="primary", use_container_width=True, key=f"btn_extract_{dash_mode}")
@@ -387,6 +417,22 @@ elif page == "dashboard":
                     invoice_dt_col = invoice_date_col,
                     target_sheet_name=selected_db,
                 )
+
+                # Apply the category filter on the returned records
+                if filter_categories and not missing_df.empty:
+                    if "category" in missing_df.columns:
+                        missing_df = missing_df[
+                            missing_df["category"]
+                            .astype(str)
+                            .str.strip()
+                            .isin(filter_categories)
+                        ].copy()
+                    else:
+                        st.warning(
+                            "The extracted data has no 'category' column, "
+                            "so the Category filter could not be applied."
+                        )
+
                 st.session_state["missing_report_df"] = missing_df
 
         # Render Report Summary & Download Button
@@ -438,16 +484,7 @@ elif page == "dashboard":
 
 
 
-
-
-
-
-
-
-
-
-
-
+# BEFORE ADDING FILTER ON CATRGORY COLUMN:
 
 # import io
 # import re
@@ -464,12 +501,36 @@ elif page == "dashboard":
 #     connect_gsheet,
 #     gsheet_call,
 #     upload_inward_data_excel,
+#     refresh_budgeted_freight,
+#     get_freight_sheet_for_target,
+#     # Sheet names loaded from .streamlit/secrets.toml (see main.py)
+#     sales_db,
+#     custom_db,
+#     purchase_db,
 # )
 
-# # Fetch database sheet identifiers from Streamlit secrets
-# sales_db = st.secrets["connections"]["gsheets"]["sales_sheet"]
-# custom_db = st.secrets["connections"]["gsheets"]["custom_sheet"]
-# purchase_db = st.secrets["connections"]["gsheets"]["purchase_sheet"]
+# # Helper: Show the "missing models" download button stored by main.py.
+# # Rendered outside the upload/refresh button blocks so it stays visible
+# # after the rerun that a download click triggers.
+# def render_missing_models_download(state_key, button_key, target_sheet=None):
+#     report = st.session_state.get(state_key)
+#     if not report:
+#         return
+#     if target_sheet is not None and report.get("target_sheet") != target_sheet:
+#         return
+
+#     st.warning(
+#         f"⚠️ {report['model_count']} model(s) in "
+#         f"'{report['target_sheet']}' are not present in "
+#         f"'{report['freight_sheet']}'. Their freight was not calculated."
+#     )
+#     st.download_button(
+#         label="📥 Download Missing Models (Excel)",
+#         data=report["data"],
+#         file_name=report["file_name"],
+#         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+#         key=button_key,
+#     )
 
 
 # # Helper: Normalize text for flexible partial matching
@@ -598,6 +659,13 @@ elif page == "dashboard":
 #                     st.session_state.pop("missing_report_df", None)
 #                     st.success("✅ Sales report uploaded successfully!")
 
+#     # Models in this upload (FG / ADVANCE BOOKING / AMSTRADSCH sales invoices)
+#     # that are missing from the sales freight sheet.
+#     render_missing_models_download(
+#         state_key="sales_upload_missing_report",
+#         button_key="download_missing_models_sales_upload",
+#     )
+
 #     st.divider()
 
 #     st.header("📤 Upload Purchase/SRT Report")
@@ -621,6 +689,100 @@ elif page == "dashboard":
 #                     st.session_state.pop("missing_report_df", None)
 #                     st.success("✅ Inward report uploaded successfully!")
 
+#     # FINISHED_GOODS models in this upload missing from the purchase freight sheet.
+#     render_missing_models_download(
+#         state_key="purchase_upload_missing_report",
+#         button_key="download_missing_models_purchase_upload",
+#     )
+
+#     st.divider()
+
+
+#     # ── Refresh Budgeted Freight ──────────────────────────────────────
+#     st.subheader("🔄 Refresh Budgeted Freight")
+
+#     # Configure columns for each target sheet
+#     target_sheet_configs = {
+#         sales_db.strip(): {
+#             "date_column": "invoice_doc_date",
+#             "invoice_column": "tax_invoice_no",
+#         },
+#         purchase_db.strip(): {
+#             "date_column": "grn_document_date",
+#             "invoice_column": "grn_document_no",
+#         },
+#     }
+
+#     # Target Sheet Dropdown
+#     target_sheet = st.selectbox(
+#         "Select Target Sheet",
+#         options=list(target_sheet_configs.keys()),
+#         key="freight_target_sheet",
+#     )
+
+#     # Automatically select columns based on the target sheet
+#     selected_config = target_sheet_configs[target_sheet]
+
+#     date_column = selected_config["date_column"]
+#     invoice_column = selected_config["invoice_column"]
+#     # sales_data -> Model_with_freight, purchase_data -> purchase_freight_data
+#     freight_sheet = get_freight_sheet_for_target(target_sheet)
+
+#     st.caption(
+#         f"Selected sheet: '{target_sheet}' | "
+#         f"Freight sheet: '{freight_sheet}' | "
+#         f"Date column: '{date_column}' | "
+#         f"Invoice column: '{invoice_column}'"
+#     )
+
+#     # Invoice date range
+#     freight_date_range = st.date_input(
+#         "Select Invoice Date Range",
+#         value=(),
+#         key="freight_date_range",
+#     )
+
+#     if st.button(
+#         "🔄 Refresh Freight",
+#         type="secondary",
+#         use_container_width=False,
+#     ):
+#         if len(freight_date_range) != 2:
+#             st.warning("Please select both the start date and end date.")
+#         else:
+#             freight_from_date, freight_to_date = freight_date_range
+
+#             if freight_from_date > freight_to_date:
+#                 st.error("From Date cannot be later than To Date.")
+#             else:
+#                 with st.spinner(
+#                     f"Recalculating freight for '{target_sheet}'..."
+#                 ):
+#                     success = refresh_budgeted_freight(
+#                         target_sheet_name=target_sheet,
+#                         freight_sheet_name=freight_sheet,
+#                         invoice_column=invoice_column,
+#                         date_column=date_column,
+#                         from_date=freight_from_date,
+#                         to_date=freight_to_date,
+#                         custom_df=None,
+#                     )
+
+#                 if success:
+#                     st.success(
+#                         f"✅ Budgeted freight refreshed successfully "
+#                         f"for '{target_sheet}' from "
+#                         f"{freight_from_date} to {freight_to_date}."
+#                     )
+
+#     # ── Download: models missing from the freight sheet ──
+#     render_missing_models_download(
+#         state_key="freight_missing_report",
+#         button_key="download_missing_freight_models",
+#         target_sheet=target_sheet,
+#     )
+
+#     st.divider()
 
 # # ─────────────────────────────────────────────────────────
 # # PAGE 2: Dashboard
@@ -759,3 +921,4 @@ elif page == "dashboard":
 #         render_purchase_dashboard(purchase_db)
 #     else:
 #         render_sales_dashboard(sales_db)
+
